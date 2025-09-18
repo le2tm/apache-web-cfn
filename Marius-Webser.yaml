@@ -1,0 +1,132 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: EC2 avec nom paramétrable, dernier AMI et accès SSH
+
+Parameters:
+  WebserverName:
+    Type: String
+    Description: "Give a name to our EC2"
+  AMIType:
+    Type: String
+    Description: "Select AMI Type"
+    AllowedValues:
+      - AmazonLinux2
+      - Windows
+      - Ubuntu22.04
+    Default: "AmazonLinux2"
+  InstanceType:
+    Type: String
+    Description: "Select Instance Type"
+    Default: "t2.micro"
+    AllowedValues:
+      - t2.micro
+      - t3.micro
+      - m5.large
+      - c5.large
+      - t3.small
+Mappings:
+  AMIParameter:
+    AmazonLinux2:
+      SSM: "/aws/service/ami-amazon-linux-latest/amzn2-ami-hvm-x86_64-gp2"
+    Windows:
+      SSM: "/aws/service/ami-windows-latest/EC2LaunchV2-Windows_Server-2016-English-Full-Base"  
+    Ubuntu22.04:
+      SSM: "/aws/service/canonical/ubuntu/server/22.04/stable/current/amd64/hvm/ebs-gp2/ami-id"
+Resources:
+  MyProjetKeyPair:
+    Type: AWS::EC2::KeyPair
+    Properties:
+      KeyName: "MyProjetKeyPair"
+      PublicKeyMaterial: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQCQ0rb7cU7V8qGW8WTwsG7XdMpLtbFsR+pIx+kJJEUBV+N8Ps924DkR9o3IEmis/TUrpZ2gWI73aa6QfKFPXqpAz1oqCQml8BU3k6/YTvpu7IgEwCLlbtMG2ET0X+Us5q30Mxt0I4ny3fD8qK100sqiILgVJvEIKQSq3VYuWeyUSZUb4kBzoT6W5PDmcFsYEuam6TxWfuydLQpYfLk9FLTdSXHnSKjBCYMiFQKZdmG50s/4MNdjdjGPiikcZ65cMgLGm7YVdGmAuRONCNWDI4ALgQatTJ/3hgB6S4XPLosHVi9+m7HEOtmFzD8JT+SH15rNhFxCWq8yj5DFt2Gg1i9IYRaLebJJkf9ocAEpWmNI2Z+ynmTbsFt1GHR31MSuZioiIcrjcNcXqvYKrnQMHFb9ndb3xPdiUFZHqUsI+FaJRtzwjBw1OnI5SEb3HN2GoxB5UrQubK7TgU0hYyxE3ORP4lHQpXUcxKFOtP3KgaFUrILsMTt+A9Yvlty+cP81wMS12jqfjSlR/cPHcUS2jkPBErQ0MGX5TcZNbEH1mC8f8Hs6gL9nLH5/8rFIPqcxV4dOENtO63vbd70oWdmS/Y2hW9apuIKXF2RR1zkuGmbLpQGVua3WCYNa8JVOIlO/4SECVfZTz3pBgngMaF6p/oemrQoMXLgOdRk7NHJzi7NzWw== My-Projet-key"
+  MyEC2Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref MyProjetKeyPair
+      ImageId: !Sub
+        - "{{resolve:ssm:${SSMPath}:1}}"
+        - SSMPath: !FindInMap 
+            - AMIParameter 
+            - !Ref AMIType
+            - SSM
+      UserData: !Base64 |
+        #!/bin/bash
+        yum update -y
+        yum install -y httpd
+        systemctl status httpd
+        systemctl enable httpd
+        systemctl start httpd
+        # Créer le répertoire pour la page web
+        mkdir -p /var/www/html
+
+        # Créer la page index.html avec contenu statique
+        cat << 'EOF' > /var/www/html/index.html
+        <!DOCTYPE html>
+        <html lang="fr">
+        <head>
+            <meta charset="UTF-8">
+            <title>Mon Site Joli EC2</title>
+            <style>
+                body { 
+                    font-family: Arial, sans-serif; 
+                    background-color: #f0f8ff; 
+                    text-align: center; 
+                    padding: 50px; 
+                }
+                h1 { 
+                    color: #2e8b57; 
+                }
+                p { 
+                    font-size: 18px; 
+                    color: #555; 
+                }
+                .container { 
+                    background-color: #fff; 
+                    padding: 20px; 
+                    border-radius: 10px; 
+                    display: inline-block; 
+                    box-shadow: 0 0 10px rgba(0,0,0,0.1); 
+                }
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <h1>welcome to our website!</h1>
+                <p>This Website was edited by Marius Tchako from Cloudformation.</p>
+                <p>I was able to do this homework with the help of :</p>
+                <ul>
+                    <li>FOKOUE Thomas: Teacher Assistant</li>
+                    <li>Google.com</li>
+                    <li>Youtube</li>
+                    <li>Chat GPT</li>
+                </ul>
+            </div>
+        </body>
+        </html>
+        EOF
+      SubnetId: !ImportValue SampleNetworkCrossStack-SubnetID
+      SecurityGroupIds:
+        - !ImportValue SampleNetworkCrossStack-SecurityGroupID
+      Tags:
+        - Key: Name
+          Value: !Ref WebserverName
+  MyEIP:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+  MyEIPAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt MyEIP.AllocationId
+      InstanceId: !Ref MyEC2Instance
+Outputs:
+  ElasticPublicIP:
+    Description: "My Elastic IP"
+    Value: !Ref MyEIP
+    Export:
+      Name: MyElasticIP
+  PrivateIPV4IP:
+    Description: "Private IPv4 IP"
+    Value: !GetAtt MyEC2Instance.PrivateIp
+  DNSName:
+    Description: "DNS Name"
+    Value: !GetAtt MyEC2Instance.PublicDnsName
